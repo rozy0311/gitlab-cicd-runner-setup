@@ -1,0 +1,169 @@
+# ============================================================
+# .gitlab-ci.yml – Pipeline cho AI AGENT
+# Mục đích: Claude/GPT agent tự tạo hoặc trigger pipeline này
+# để chạy task tự động trên laptop
+# ============================================================
+
+stages:
+  - validate
+  - ai_generate    # AI tạo nội dung / code
+  - process        # Xử lý output của AI
+  - publish        # Đăng / deploy kết quả
+  - notify         # Thông báo hoàn thành
+
+variables:
+  AI_OUTPUT_DIR: "ai_output"
+  RESULTS_DIR: "results"
+
+# ============================
+# VALIDATE: Kiểm tra prerequisites
+# ============================
+validate_env:
+  stage: validate
+  tags:
+    - my-laptop
+    - windows
+    - ai-runner
+  script:
+    - echo "=== AI Agent Pipeline - Validate ==="
+    - echo "Pipeline ID: $CI_PIPELINE_ID"
+    - echo "Triggered by: $GITLAB_USER_LOGIN"
+    - echo "Trigger token user: $CI_PIPELINE_SOURCE"
+    
+    # Kiểm tra API keys tồn tại (không in ra giá trị!)
+    - |
+      if ($null -eq $env:OPENAI_API_KEY -or $env:OPENAI_API_KEY -eq "") {
+        Write-Host "⚠️ OPENAI_API_KEY chưa được set" -ForegroundColor Yellow
+      } else {
+        Write-Host "✅ OPENAI_API_KEY: [SET]" -ForegroundColor Green
+      }
+    - |
+      if ($null -eq $env:ANTHROPIC_API_KEY -or $env:ANTHROPIC_API_KEY -eq "") {
+        Write-Host "⚠️ ANTHROPIC_API_KEY chưa được set" -ForegroundColor Yellow
+      } else {
+        Write-Host "✅ ANTHROPIC_API_KEY: [SET]" -ForegroundColor Green
+      }
+    
+    # Tạo thư mục output
+    - New-Item -ItemType Directory -Force -Path $env:AI_OUTPUT_DIR | Out-Null
+    - New-Item -ItemType Directory -Force -Path $env:RESULTS_DIR | Out-Null
+
+# ============================
+# AI GENERATE: Chạy AI generation
+# ============================
+ai_content_generate:
+  stage: ai_generate
+  tags:
+    - my-laptop
+    - windows
+    - ai-runner
+  script:
+    - echo "=== AI Content Generation ==="
+    - |
+      # Đọc prompt từ biến hoặc file
+      if (Test-Path "prompt.txt") {
+        $prompt = Get-Content "prompt.txt" -Raw
+        echo "Using prompt from prompt.txt"
+      } elseif (-not [string]::IsNullOrEmpty($env:AI_PROMPT)) {
+        $prompt = $env:AI_PROMPT
+        echo "Using prompt from CI variable"
+      } else {
+        $prompt = "Generate a sample blog post about AI automation"
+        echo "Using default prompt"
+      }
+      
+      echo "Prompt: $($prompt.Substring(0, [Math]::Min(100, $prompt.Length)))..."
+    
+    # Gọi script AI generation
+    - python scripts/ai_generate.py --prompt "$env:AI_PROMPT" --output "$env:AI_OUTPUT_DIR"
+  
+  artifacts:
+    paths:
+      - $AI_OUTPUT_DIR/
+    expire_in: 24 hours
+  
+  # Cho phép truyền prompt qua trigger API
+  variables:
+    AI_PROMPT: ""          # Override khi trigger: curl -X POST ... -d "variables[AI_PROMPT]=your prompt"
+    AI_MODEL: "claude-3-5-sonnet-20241022"
+    AI_MAX_TOKENS: "4000"
+
+# ============================
+# PROCESS: Xử lý output
+# ============================
+process_output:
+  stage: process
+  tags:
+    - my-laptop
+    - windows
+  dependencies:
+    - ai_content_generate
+  script:
+    - echo "=== Processing AI Output ==="
+    - python scripts/process_output.py --input $env:AI_OUTPUT_DIR --output $env:RESULTS_DIR
+    - echo "=== Results ==="
+    - Get-ChildItem $env:RESULTS_DIR | Format-Table Name, Length, LastWriteTime
+  artifacts:
+    paths:
+      - $RESULTS_DIR/
+    expire_in: 7 days
+
+# ============================
+# PUBLISH: Đăng lên social media / webhook
+# ============================
+publish_results:
+  stage: publish
+  tags:
+    - my-laptop
+    - windows
+  dependencies:
+    - process_output
+  when: manual          # MANUAL: Phải approve trước khi publish
+  script:
+    - echo "=== Publishing Results ==="
+    - python scripts/publish.py --input $env:RESULTS_DIR
+  environment:
+    name: production
+  only:
+    - main
+
+# ============================
+# NOTIFY: Thông báo qua webhook
+# ============================
+notify_completion:
+  stage: notify
+  tags:
+    - my-laptop
+    - windows
+  when: always          # Luôn chạy dù pass hay fail
+  script:
+    - echo "=== Sending notification ==="
+    - |
+      $status = if ($CI_JOB_STATUS -eq "success") { "✅ SUCCESS" } else { "❌ FAILED" }
+      $message = "$status - Pipeline #$CI_PIPELINE_ID | Branch: $CI_COMMIT_REF_NAME"
+      echo "Notification: $message"
+      
+      # Gửi webhook nếu có URL
+      if (-not [string]::IsNullOrEmpty($env:WEBHOOK_URL)) {
+        $body = @{
+          text = $message
+          pipeline_url = $env:CI_PIPELINE_URL
+        } | ConvertTo-Json
+        
+        Invoke-RestMethod -Uri $env:WEBHOOK_URL -Method Post -Body $body -ContentType "application/json"
+        echo "✅ Notification sent!"
+      } else {
+        echo "⚠️ WEBHOOK_URL not set, skipping notification"
+      }
+
+# ============================
+# TRIGGER VIA API (ví dụ curl)
+# ============================
+# Trigger pipeline với prompt tùy chỉnh:
+#
+# curl -X POST \
+#   --fail \
+#   -F token=YOUR_TRIGGER_TOKEN \
+#   -F ref=main \
+#   -F "variables[AI_PROMPT]=Write a blog post about GitLab CI/CD" \
+#   https://gitlab.com/api/v4/projects/YOUR_PROJECT_ID/trigger/pipeline

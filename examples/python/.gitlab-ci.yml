@@ -1,0 +1,120 @@
+# ============================================================
+# .gitlab-ci.yml – Pipeline cho PYTHON PROJECT
+# ============================================================
+
+stages:
+  - setup
+  - lint
+  - test
+  - report
+
+variables:
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  PYTHON_VERSION: "3.11"
+
+# ========== CACHE PIP ==========
+.python_cache: &python_cache
+  cache:
+    key: "$CI_COMMIT_REF_SLUG-python"
+    paths:
+      - .cache/pip
+      - venv/
+
+# ============================
+# SETUP: Tạo virtualenv
+# ============================
+setup_venv:
+  stage: setup
+  tags:
+    - my-laptop
+    - windows
+  <<: *python_cache
+  script:
+    - echo "=== Setting up Python virtual environment ==="
+    - python -m venv venv
+    - venv\Scripts\Activate.ps1
+    - python --version
+    - pip install --upgrade pip
+    - pip install -r requirements.txt
+  artifacts:
+    paths:
+      - venv/
+    expire_in: 2 hours
+
+# ============================
+# LINT: Kiểm tra code style
+# ============================
+lint_flake8:
+  stage: lint
+  tags:
+    - my-laptop
+    - windows
+  dependencies:
+    - setup_venv
+  script:
+    - venv\Scripts\Activate.ps1
+    - echo "=== Running flake8 linter ==="
+    - pip install flake8
+    - flake8 . --max-line-length=120 --exclude=venv
+  allow_failure: true   # Lint fail không chặn test
+
+lint_black:
+  stage: lint
+  tags:
+    - my-laptop
+    - windows
+  dependencies:
+    - setup_venv
+  script:
+    - venv\Scripts\Activate.ps1
+    - echo "=== Checking black formatting ==="
+    - pip install black
+    - black --check .
+  allow_failure: true
+
+# ============================
+# TEST: Chạy pytest
+# ============================
+run_pytest:
+  stage: test
+  tags:
+    - my-laptop
+    - windows
+  dependencies:
+    - setup_venv
+  script:
+    - venv\Scripts\Activate.ps1
+    - echo "=== Running pytest ==="
+    - pip install pytest pytest-cov
+    - pytest tests/ -v --cov=. --cov-report=xml --cov-report=html --junitxml=test-results.xml
+  coverage: '/TOTAL.*\s+(\d+%)$/'   # Parse coverage % từ output
+  artifacts:
+    when: always
+    reports:
+      junit: test-results.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+    paths:
+      - htmlcov/
+      - test-results.xml
+    expire_in: 7 days
+
+# ============================
+# REPORT: Tóm tắt kết quả
+# ============================
+summary:
+  stage: report
+  tags:
+    - my-laptop
+    - windows
+  script:
+    - echo "=== Pipeline Summary ==="
+    - echo "Project: $CI_PROJECT_NAME"
+    - echo "Branch: $CI_COMMIT_REF_NAME"
+    - echo "Commit: $CI_COMMIT_SHORT_SHA"
+    - echo "Commit message: $CI_COMMIT_MESSAGE"
+    - echo "Triggered by: $GITLAB_USER_LOGIN"
+    - echo "Pipeline ID: $CI_PIPELINE_ID"
+    - echo "Pipeline URL: $CI_PIPELINE_URL"
+  when: always

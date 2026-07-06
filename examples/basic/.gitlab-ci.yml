@@ -1,0 +1,100 @@
+# ============================================================
+# .gitlab-ci.yml – Pipeline CƠ BẢN chạy trên laptop (Windows)
+# ============================================================
+# CÁCH DÙNG:
+# 1. Copy file này vào ROOT thư mục GitLab repo của bạn
+# 2. Đổi tên thành .gitlab-ci.yml
+# 3. Push lên GitLab → Pipeline sẽ tự trigger
+# ============================================================
+
+# ========== STAGES ==========
+stages:
+  - validate      # Kiểm tra môi trường
+  - build         # Build/install dependencies
+  - test          # Chạy tests
+  - deploy        # Deploy (manual approval)
+
+# ========== BIẾN TOÀN CỤC ==========
+variables:
+  PROJECT_NAME: "my-project"
+  NODE_VERSION: "18"
+
+# ============================
+# STAGE 1: VALIDATE
+# ============================
+check_environment:
+  stage: validate
+  tags:
+    - my-laptop       # ← Chỉ runner có tag này mới nhận job
+    - windows
+  script:
+    - echo "=== Environment Check ==="
+    - echo "Runner hostname: $env:COMPUTERNAME"
+    - echo "User: $env:USERNAME"
+    - echo "Working dir: $PWD"
+    - node --version
+    - npm --version
+    - python --version
+  allow_failure: true   # Không fail toàn pipeline nếu lệnh này lỗi
+
+# ============================
+# STAGE 2: BUILD
+# ============================
+install_deps:
+  stage: build
+  tags:
+    - my-laptop
+    - windows
+  script:
+    - echo "=== Installing dependencies ==="
+    - npm install --prefer-offline
+  cache:
+    paths:
+      - node_modules/   # Cache node_modules để job sau nhanh hơn
+  artifacts:
+    paths:
+      - node_modules/
+    expire_in: 1 hour
+
+# ============================
+# STAGE 3: TEST
+# ============================
+run_tests:
+  stage: test
+  tags:
+    - my-laptop
+    - windows
+  script:
+    - echo "=== Running tests ==="
+    - npm test
+  dependencies:
+    - install_deps
+  artifacts:
+    when: always          # Lưu artifact dù pass hay fail
+    reports:
+      junit: test-results/*.xml
+    paths:
+      - test-results/
+    expire_in: 7 days
+
+# ============================
+# STAGE 4: DEPLOY (MANUAL)
+# ============================
+deploy_local:
+  stage: deploy
+  tags:
+    - my-laptop
+    - windows
+  when: manual            # ← QUAN TRỌNG: Phải bấm tay mới chạy
+  script:
+    - echo "=== Deploying ==="
+    - echo "Commit: $CI_COMMIT_SHA"
+    - echo "Branch: $CI_COMMIT_REF_NAME"
+    - echo "Triggered by: $GITLAB_USER_LOGIN"
+    - .\scripts\deploy.ps1
+  environment:
+    name: local
+    url: http://localhost:3000
+  only:
+    - main            # Chỉ chạy trên branch main
+    - master

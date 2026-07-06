@@ -1,0 +1,37 @@
+# GitLab CI/CD – Files to ignore
+# =================================
+
+# Secrets
+.env
+.env.local
+*.secret
+
+# GitLab Runner config (chứa tokens!)
+config.toml
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.cache/
+
+# Node
+node_modules/
+dist/
+.next/
+
+# Build artifacts
+build/
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/settings.json
+.idea/
+*.swp
